@@ -209,6 +209,13 @@ describe('ChatbotService', () => {
       },
     ]);
     expect(createMessage).toHaveBeenCalledTimes(2);
+    // Tổng thu/chi theo tháng phải gồm cả giao dịch chưa phân loại, giống Tổng quan.
+    const monthlySql = (
+      prisma.$queryRaw.mock.calls[0][0] as { strings: string[] }
+    ).strings.join('?');
+    expect(monthlySql).toContain('LEFT JOIN categories c');
+    expect(monthlySql).toContain("COALESCE(c.cash_flow_group, 'NORMAL')");
+    expect(monthlySql).toContain('t.amount < 0');
     expect(result.user_message.role).toBe('user');
     expect(result.assistant_message.role).toBe('assistant');
     jest.spyOn(prisma, '$queryRaw').mockResolvedValue([]);

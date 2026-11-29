@@ -130,18 +130,20 @@ export class ChatbotService {
       financialPlan,
       transactionRows,
     ] = await Promise.all([
+      // Cùng cách tính với Tổng quan/Thống kê: thu/chi theo dấu số tiền và
+      // vẫn tính giao dịch chưa phân loại, nếu không chatbot báo thiếu tổng chi.
       this.prisma.$queryRaw<MonthlyCashFlowRow[]>(Prisma.sql`
           SELECT
             DATE_FORMAT(t.transaction_date, '%Y-%m') AS month,
             COALESCE(t.currency, w.currency, ${user.currency_default ?? 'VND'}) AS currency,
-            SUM(CASE WHEN c.type = 'INCOME' THEN ABS(t.amount) ELSE 0 END) AS income,
-            SUM(CASE WHEN c.type = 'EXPENSE' THEN ABS(t.amount) ELSE 0 END) AS expense
+            SUM(CASE WHEN t.amount >= 0 THEN t.amount ELSE 0 END) AS income,
+            SUM(CASE WHEN t.amount < 0 THEN -t.amount ELSE 0 END) AS expense
           FROM transactions t
           INNER JOIN wallets w ON w.id = t.wallet_id AND w.user_id = ${userId}
-          INNER JOIN categories c ON c.id = t.category_id
+          LEFT JOIN categories c ON c.id = t.category_id
           WHERE t.transaction_date >= ${since}
             AND t.transaction_date <= NOW()
-            AND c.cash_flow_group = 'NORMAL'
+            AND COALESCE(c.cash_flow_group, 'NORMAL') = 'NORMAL'
           GROUP BY month, currency
           ORDER BY month ASC, currency ASC
         `),
