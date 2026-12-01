@@ -71,6 +71,7 @@ describe('ChatbotService', () => {
           ...data,
         }),
     );
+    const queryRaw = jest.fn<Promise<unknown[]>, [{ strings: string[] }]>();
     const prisma = {
       users: {
         findFirst: jest.fn().mockResolvedValue({
@@ -79,8 +80,7 @@ describe('ChatbotService', () => {
           currency_default: 'VND',
         }),
       },
-      $queryRaw: jest
-        .fn()
+      $queryRaw: queryRaw
         .mockResolvedValueOnce([
           { month: '2026-08', currency: 'VND', income: 10, expense: 4 },
         ])
@@ -210,9 +210,7 @@ describe('ChatbotService', () => {
     ]);
     expect(createMessage).toHaveBeenCalledTimes(2);
     // Tổng thu/chi theo tháng phải gồm cả giao dịch chưa phân loại, giống Tổng quan.
-    const monthlySql = (
-      prisma.$queryRaw.mock.calls[0][0] as { strings: string[] }
-    ).strings.join('?');
+    const monthlySql = queryRaw.mock.calls[0][0].strings.join('?');
     expect(monthlySql).toContain('LEFT JOIN categories c');
     expect(monthlySql).toContain("COALESCE(c.cash_flow_group, 'NORMAL')");
     expect(monthlySql).toContain('t.amount < 0');

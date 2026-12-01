@@ -84,15 +84,10 @@ describe('StatisticsController', () => {
       '12',
     );
 
-    expect(previewReport).toHaveBeenCalledWith(
-      7,
-      'PREMIUM',
-      'custom',
-      {
-        dateFrom: '2026-09-01',
-        dateTo: '2026-09-30',
-        walletId: 12,
-      },
-    );
+    expect(previewReport).toHaveBeenCalledWith(7, 'PREMIUM', 'custom', {
+      dateFrom: '2026-09-01',
+      dateTo: '2026-09-30',
+      walletId: 12,
+    });
   });
 });
