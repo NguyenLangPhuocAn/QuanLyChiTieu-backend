@@ -29,7 +29,6 @@ jobs:
       - name: Generate Prisma client
         run: npx prisma generate
       - name: Lint
-        continue-on-error: true
         run: npx eslint "{src,test}/**/*.ts" --format json --output-file lint-report.json
       - name: Upload lint report
         if: always()
