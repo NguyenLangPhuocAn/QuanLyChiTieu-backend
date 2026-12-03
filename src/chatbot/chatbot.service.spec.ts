@@ -86,6 +86,8 @@ describe('ChatbotService', () => {
         ])
         .mockResolvedValueOnce([
           {
+            month: '2026-08',
+            direction: 'EXPENSE',
             category_id: 3,
             category: 'Ăn uống',
             icon: 'categories/icons/food.png',
