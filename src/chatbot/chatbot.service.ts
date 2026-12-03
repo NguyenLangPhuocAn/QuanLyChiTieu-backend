@@ -8,6 +8,12 @@ import { SavingsService } from '../savings/savings.service';
 import { SendChatMessageDto } from './dto/send-chat-message.dto';
 import { GeminiClient } from './gemini.client';
 import { buildFinancialPlanReply } from './financial-plan-reply';
+import {
+  buildMonthlyCashFlowReply,
+  monthlyCashFlowQuery,
+  monthlyCategoryCashFlowQuery,
+  type MonthlyCategoryCashFlow,
+} from './monthly-cash-flow';
 import { CHAT_ACTION_INSTRUCTIONS, parseChatReply } from './chat-action';
 import {
   isClearlyOutsideFinancialScope,
@@ -22,7 +28,9 @@ type MonthlyCashFlowRow = {
 };
 
 type CategoryExpenseRow = {
-  category_id: number;
+  month: string;
+  direction: 'INCOME' | 'EXPENSE';
+  category_id: number | null;
   category: string;
   icon: string | null;
   currency: string;
@@ -130,41 +138,16 @@ export class ChatbotService {
       financialPlan,
       transactionRows,
     ] = await Promise.all([
-      // Cùng cách tính với Tổng quan/Thống kê: thu/chi theo dấu số tiền và
-      // vẫn tính giao dịch chưa phân loại, nếu không chatbot báo thiếu tổng chi.
-      this.prisma.$queryRaw<MonthlyCashFlowRow[]>(Prisma.sql`
-          SELECT
-            DATE_FORMAT(t.transaction_date, '%Y-%m') AS month,
-            COALESCE(t.currency, w.currency, ${user.currency_default ?? 'VND'}) AS currency,
-            SUM(CASE WHEN t.amount >= 0 THEN t.amount ELSE 0 END) AS income,
-            SUM(CASE WHEN t.amount < 0 THEN -t.amount ELSE 0 END) AS expense
-          FROM transactions t
-          INNER JOIN wallets w ON w.id = t.wallet_id AND w.user_id = ${userId}
-          LEFT JOIN categories c ON c.id = t.category_id
-          WHERE t.transaction_date >= ${since}
-            AND t.transaction_date <= NOW()
-            AND COALESCE(c.cash_flow_group, 'NORMAL') = 'NORMAL'
-          GROUP BY month, currency
-          ORDER BY month ASC, currency ASC
-        `),
-      this.prisma.$queryRaw<CategoryExpenseRow[]>(Prisma.sql`
-          SELECT
-            c.id AS category_id,
-            c.name AS category,
-            c.icon AS icon,
-            COALESCE(t.currency, w.currency, ${user.currency_default ?? 'VND'}) AS currency,
-            SUM(ABS(t.amount)) AS amount
-          FROM transactions t
-          INNER JOIN wallets w ON w.id = t.wallet_id AND w.user_id = ${userId}
-          INNER JOIN categories c ON c.id = t.category_id
-          WHERE t.transaction_date >= ${since}
-            AND t.transaction_date <= NOW()
-            AND c.type = 'EXPENSE'
-            AND c.cash_flow_group = 'NORMAL'
-          GROUP BY c.id, c.name, c.icon, currency
-          ORDER BY amount DESC
-          LIMIT 10
-        `),
+      this.prisma.$queryRaw<MonthlyCashFlowRow[]>(
+        monthlyCashFlowQuery(userId, user.currency_default ?? 'VND', since),
+      ),
+      this.prisma.$queryRaw<CategoryExpenseRow[]>(
+        monthlyCategoryCashFlowQuery(
+          userId,
+          user.currency_default ?? 'VND',
+          since,
+        ),
+      ),
       this.prisma.$queryRaw<WalletSummaryRow[]>(Prisma.sql`
           SELECT
             wallet_type,
@@ -194,13 +177,14 @@ export class ChatbotService {
           w.name AS wallet,
           COALESCE(t.currency, w.currency, ${user.currency_default ?? 'VND'}) AS currency,
           ABS(t.amount) AS amount,
-          c.type,
-          c.cash_flow_group
+          CASE WHEN t.amount < 0 THEN 'EXPENSE' ELSE 'INCOME' END AS type,
+          COALESCE(c.cash_flow_group, 'NORMAL') AS cash_flow_group
         FROM transactions t
         INNER JOIN wallets w ON w.id = t.wallet_id AND w.user_id = ${userId}
         LEFT JOIN categories c ON c.id = t.category_id
         WHERE t.transaction_date >= ${since}
           AND t.transaction_date <= NOW()
+          AND COALESCE(c.cash_flow_group, 'NORMAL') = 'NORMAL'
         ORDER BY t.transaction_date DESC, t.id DESC
         LIMIT 100
       `)
@@ -241,6 +225,24 @@ export class ChatbotService {
         end_date: budget.end_date,
       }));
 
+    const expenseCategories = new Map<
+      string,
+      Omit<MonthlyCategoryCashFlow, 'month' | 'direction'>
+    >();
+    for (const row of categoryRows.filter(
+      (row) => row.direction === 'EXPENSE',
+    )) {
+      const key = JSON.stringify([row.category_id, row.currency]);
+      const previous = expenseCategories.get(key);
+      expenseCategories.set(key, {
+        category_id: row.category_id,
+        category: row.category,
+        icon: row.icon,
+        currency: row.currency,
+        amount: (previous?.amount ?? 0) + this.number(row.amount),
+      });
+    }
+
     return {
       generated_at: new Date().toISOString(),
       history_window_days: 120,
@@ -261,13 +263,13 @@ export class ChatbotService {
         expense: this.number(row.expense),
         net: this.number(row.income) - this.number(row.expense),
       })),
-      top_expense_categories: categoryRows.map((row) => ({
-        category_id: row.category_id,
-        category: row.category,
-        icon: row.icon,
-        currency: row.currency,
+      monthly_category_cash_flow: categoryRows.map((row) => ({
+        ...row,
         amount: this.number(row.amount),
-      })),
+      })) as MonthlyCategoryCashFlow[],
+      top_expense_categories: [...expenseCategories.values()]
+        .sort((a, b) => b.amount - a.amount)
+        .slice(0, 10),
       recent_transactions: (transactionRows ?? []).map((row) => ({
         id: row.id,
         transaction_date: row.transaction_date,
@@ -311,6 +313,7 @@ export class ChatbotService {
       'Không cộng trực tiếp các loại tiền tệ khác nhau. Luôn ghi rõ đơn vị tiền.',
       'Làm tròn số tiền hợp lý; với VND không hiển thị phần thập phân.',
       'Khoản chuyển vào tiết kiệm không phải chi tiêu; rút tiết kiệm không phải thu nhập.',
+      'Cơ cấu thu/chi chỉ dùng monthly_category_cash_flow cùng tháng và tiền tệ với monthly_cash_flow; có cả Chưa phân loại. Không cộng vay/nợ, chuyển ví hoặc giao dịch ngoài kỳ vào thu/chi thông thường. Không dùng recent_transactions để suy ra tổng theo danh mục vì danh sách bị giới hạn.',
       'Không khẳng định chắc chắn dự báo tương lai. Nêu rõ đó là ước tính từ dữ liệu quá khứ.',
       'Khi hỏi về 3-4 tháng tới, dùng financial_plan và nói rõ dự báo dựa trên 4 tháng đã hoàn tất gần nhất.',
       'Không tự nhận đã tạo, sửa, xóa giao dịch hoặc chuyển tiền. Chỉ đề xuất và yêu cầu người dùng xác nhận trong giao diện.',
@@ -692,6 +695,11 @@ export class ChatbotService {
       context.financial_plan,
       question,
     );
+    const monthlyReply = buildMonthlyCashFlowReply(
+      context.monthly_cash_flow,
+      context.monthly_category_cash_flow,
+      question,
+    );
     const outOfScope = isClearlyOutsideFinancialScope(question);
     const generated = outOfScope
       ? {
@@ -699,31 +707,45 @@ export class ChatbotService {
           response_id: null,
           model: 'financial-scope',
         }
-      : guidedPlan
-        ? { message: guidedPlan, response_id: null, model: 'financial-planner' }
-        : await this.gemini.respond({
-            instructions: [
-              this.instructions(context),
-              CHAT_ACTION_INSTRUCTIONS,
-              `Ngày hiện tại (Việt Nam): ${new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date())}`,
-            ].join('\n'),
-            messages,
-            responseMimeType: 'application/json',
-          });
+      : monthlyReply
+        ? {
+            message: monthlyReply.message,
+            response_id: null,
+            model: 'financial-summary',
+          }
+        : guidedPlan
+          ? {
+              message: guidedPlan,
+              response_id: null,
+              model: 'financial-planner',
+            }
+          : await this.gemini.respond({
+              instructions: [
+                this.instructions(context),
+                CHAT_ACTION_INSTRUCTIONS,
+                `Ngày hiện tại (Việt Nam): ${new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date())}`,
+              ].join('\n'),
+              messages,
+              responseMimeType: 'application/json',
+            });
 
     const reply =
-      outOfScope || guidedPlan
+      outOfScope || guidedPlan || monthlyReply
         ? {
-            message: outOfScope ? OUT_OF_SCOPE_REPLY : (guidedPlan as string),
+            message: outOfScope
+              ? OUT_OF_SCOPE_REPLY
+              : (monthlyReply?.message ?? (guidedPlan as string)),
             action: null,
           }
         : parseChatReply(generated.message);
     const response = { ...generated, message: reply.message };
 
     const categorySpending =
-      !reply.action && this.wantsCategorySpending(question)
-        ? context.top_expense_categories.slice(0, 6)
-        : [];
+      monthlyReply && !outOfScope
+        ? monthlyReply.categorySpending
+        : !reply.action && this.wantsCategorySpending(question)
+          ? context.top_expense_categories.slice(0, 6)
+          : [];
     const title = question.replace(/\s+/g, ' ').trim().slice(0, 80);
     const stored = await this.prisma.$transaction(async (tx) => {
       const conversation = requestedConversation
