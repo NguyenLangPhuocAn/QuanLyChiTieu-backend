@@ -335,7 +335,7 @@ export class PersonalBackupService {
           )
         : undefined;
       if (
-        row.category?.cashFlowGroup !== 'NORMAL' ||
+        (row.category && row.category.cashFlowGroup !== 'NORMAL') ||
         (category && category.cash_flow_group !== 'NORMAL')
       ) {
         return {

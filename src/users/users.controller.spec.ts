@@ -4,6 +4,7 @@ import { UsersService } from './users.service';
 import { CurrencyService } from '../currency/currency.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { Logger } from '@nestjs/common';
+import { AuthRateLimiter } from './auth-rate.guard';
 
 describe('UsersController', () => {
   let controller: UsersController;
@@ -14,6 +15,7 @@ describe('UsersController', () => {
       providers: [
         UsersService,
         CurrencyService,
+        AuthRateLimiter,
         {
           provide: PrismaService,
           useValue: {

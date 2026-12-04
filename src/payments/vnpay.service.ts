@@ -259,59 +259,77 @@ export class VnpayService {
 
     const isSuccess =
       params.vnp_ResponseCode === '00' && params.vnp_TransactionStatus === '00';
-    if (!isSuccess) {
-      const status: payment_order_status =
-        params.vnp_ResponseCode === '24' ? 'CANCELLED' : 'FAILED';
-      if (order.status !== 'PAID') {
-        await this.prisma.payment_orders.update({
-          where: { id: order.id },
-          data: { status, ...this.responseData(params) },
-        });
-      }
+    if (order.status !== 'PENDING') {
       return {
         valid: true,
         orderFound: true,
         amountMatches: true,
-        alreadyConfirmed: order.status === 'PAID',
-        success: false,
-        status: order.status === 'PAID' ? 'PAID' : status,
+        alreadyConfirmed: true,
+        success: order.status === 'PAID',
+        status: order.status,
         orderCode,
       };
     }
-
-    let alreadyConfirmed = order.status === 'PAID';
-    if (!alreadyConfirmed) {
-      alreadyConfirmed = await this.prisma.$transaction(async (tx) => {
-        const claimed = await tx.payment_orders.updateMany({
-          where: { id: order.id, status: { not: 'PAID' } },
-          data: {
-            status: 'PAID',
-            paid_at: new Date(),
-            ...this.responseData(params),
-          },
-        });
-        if (claimed.count === 0) return true;
-        await tx.users.updateMany({
-          where: { id: order.user_id, role: 'BASIC' },
-          data: { role: 'PREMIUM' },
-        });
-        await tx.admin_logs.create({
-          data: {
-            admin_id: order.user_id,
-            action: `Thanh toán VNPay thành công ${order.order_code}; nâng cấp Premium`,
-          },
-        });
-        return false;
+    if (!isSuccess) {
+      const status: payment_order_status =
+        params.vnp_ResponseCode === '24' ? 'CANCELLED' : 'FAILED';
+      const changed = await this.prisma.payment_orders.updateMany({
+        where: { id: order.id, status: 'PENDING' },
+        data: { status, ...this.responseData(params) },
       });
+      const finalStatus = changed.count
+        ? status
+        : ((
+            await this.prisma.payment_orders.findUnique({
+              where: { id: order.id },
+            })
+          )?.status ?? order.status);
+      return {
+        valid: true,
+        orderFound: true,
+        amountMatches: true,
+        alreadyConfirmed: changed.count === 0,
+        success: finalStatus === 'PAID',
+        status: finalStatus,
+        orderCode,
+      };
     }
-
+    const claimed = await this.prisma.$transaction(async (tx) => {
+      const changed = await tx.payment_orders.updateMany({
+        where: { id: order.id, status: 'PENDING' },
+        data: {
+          status: 'PAID',
+          paid_at: new Date(),
+          ...this.responseData(params),
+        },
+      });
+      if (changed.count === 0) return false;
+      await tx.users.updateMany({
+        where: { id: order.user_id, role: 'BASIC' },
+        data: { role: 'PREMIUM' },
+      });
+      await tx.admin_logs.create({
+        data: {
+          admin_id: order.user_id,
+          action: `Thanh toán VNPay thành công ${order.order_code}; nâng cấp Premium`,
+        },
+      });
+      return true;
+    });
+    const finalStatus = claimed
+      ? 'PAID'
+      : ((
+          await this.prisma.payment_orders.findUnique({
+            where: { id: order.id },
+          })
+        )?.status ?? order.status);
     return {
       valid: true,
       orderFound: true,
       amountMatches: true,
-      alreadyConfirmed,
-      success: true,
-      status: 'PAID',
+      alreadyConfirmed: !claimed,
+      success: finalStatus === 'PAID',
+      status: finalStatus,
       orderCode,
     };
   }
@@ -346,10 +364,18 @@ export class VnpayService {
     });
     if (!order) throw new NotFoundException('Không tìm thấy đơn thanh toán');
     if (order.status === 'PENDING' && order.expires_at <= new Date()) {
-      order = await this.prisma.payment_orders.update({
-        where: { id: order.id },
+      await this.prisma.payment_orders.updateMany({
+        where: {
+          id: order.id,
+          status: 'PENDING',
+          expires_at: { lte: new Date() },
+        },
         data: { status: 'EXPIRED' },
       });
+      order = await this.prisma.payment_orders.findFirst({
+        where: { user_id: userId, order_code: orderCode },
+      });
+      if (!order) throw new NotFoundException('Không tìm thấy đơn thanh toán');
     }
     return this.publicOrder(order);
   }

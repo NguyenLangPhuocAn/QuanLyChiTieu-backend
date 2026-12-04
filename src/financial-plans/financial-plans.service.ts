@@ -81,35 +81,35 @@ export class FinancialPlansService {
       SELECT
         DATE_FORMAT(t.transaction_date, '%Y-%m') AS month,
         COALESCE(t.currency, w.currency, ${user.currency_default ?? 'VND'}) AS currency,
-        SUM(CASE WHEN c.type = 'INCOME' THEN ABS(t.amount) ELSE 0 END) AS income,
-        SUM(CASE WHEN c.type = 'EXPENSE' THEN ABS(t.amount) ELSE 0 END) AS expense,
+        SUM(CASE WHEN t.amount >= 0 THEN t.amount ELSE 0 END) AS income,
+        SUM(CASE WHEN t.amount < 0 THEN -t.amount ELSE 0 END) AS expense,
         COUNT(t.id) AS transaction_count
       FROM transactions t
       INNER JOIN wallets w ON w.id = t.wallet_id AND w.user_id = ${userId}
-      INNER JOIN categories c ON c.id = t.category_id
+      LEFT JOIN categories c ON c.id = t.category_id
       WHERE t.transaction_date >= ${historyStart}
         AND t.transaction_date < ${historyEnd}
-        AND c.cash_flow_group = 'NORMAL'
+        AND COALESCE(c.cash_flow_group, 'NORMAL') = 'NORMAL'
       GROUP BY month, currency
       ORDER BY month ASC, currency ASC
     `);
 
     const categoryRows = await this.prisma.$queryRaw<
       Array<{
-        category_id: number;
+        category_id: number | null;
         category: string;
         currency: string;
         amount: Prisma.Decimal | number;
       }>
     >(Prisma.sql`
-      SELECT c.id AS category_id, c.name AS category,
+      SELECT c.id AS category_id, COALESCE(c.name, 'Chưa phân loại') AS category,
         COALESCE(t.currency, w.currency, ${user.currency_default ?? 'VND'}) AS currency,
         SUM(ABS(t.amount)) AS amount
       FROM transactions t
       INNER JOIN wallets w ON w.id = t.wallet_id AND w.user_id = ${userId}
-      INNER JOIN categories c ON c.id = t.category_id
+      LEFT JOIN categories c ON c.id = t.category_id
       WHERE t.transaction_date >= ${historyStart} AND t.transaction_date < ${historyEnd}
-        AND c.type = 'EXPENSE' AND c.cash_flow_group = 'NORMAL'
+        AND t.amount < 0 AND COALESCE(c.cash_flow_group, 'NORMAL') = 'NORMAL'
       GROUP BY c.id, c.name, currency
     `);
 

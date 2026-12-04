@@ -105,7 +105,7 @@ const parseExcelDate = (value: ExcelJS.CellValue): Date | null => {
   }
   const text = excelValueText(value).trim();
   const localized = text.match(
-    /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/,
+    /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?$/,
   );
   if (localized) {
     const date = new Date(
@@ -116,7 +116,26 @@ const parseExcelDate = (value: ExcelJS.CellValue): Date | null => {
       Number(localized[5] ?? 0),
       Number(localized[6] ?? 0),
     );
-    return Number.isNaN(date.getTime()) ? null : date;
+    return date.getFullYear() === Number(localized[3]) &&
+      date.getMonth() === Number(localized[2]) - 1 &&
+      date.getDate() === Number(localized[1]) &&
+      date.getHours() === Number(localized[4] ?? 0) &&
+      date.getMinutes() === Number(localized[5] ?? 0) &&
+      date.getSeconds() === Number(localized[6] ?? 0)
+      ? date
+      : null;
+  }
+  const isoDay = /^(\d{4})-(\d{2})-(\d{2})(?:T|$)/.exec(text);
+  if (isoDay) {
+    const day = new Date(
+      Date.UTC(Number(isoDay[1]), Number(isoDay[2]) - 1, Number(isoDay[3])),
+    );
+    if (
+      day.getUTCFullYear() !== Number(isoDay[1]) ||
+      day.getUTCMonth() !== Number(isoDay[2]) - 1 ||
+      day.getUTCDate() !== Number(isoDay[3])
+    )
+      return null;
   }
   const date = new Date(text);
   return Number.isNaN(date.getTime()) ? null : date;
@@ -522,6 +541,13 @@ export class TransactionsService {
     }
 
     try {
+      // Callers reach this cleanup only after the transaction has committed.
+      // A copied/shared attachment still belongs to every remaining reference.
+      const referenced = await this.prisma.transactions.findFirst({
+        where: { receipt_image: filename },
+        select: { id: true },
+      });
+      if (referenced) return;
       await unlink(targetPath);
     } catch {
       // The database state is the source of truth; a missing/locked file should not fail the transaction flow.
@@ -1673,7 +1699,9 @@ export class TransactionsService {
       (dto.type !== undefined && dto.type !== currentType)
         ? await this.resolveType(
             userId,
-            dto.category_id ?? current.category_id,
+            dto.category_id !== undefined
+              ? dto.category_id
+              : current.category_id,
             dto.type ?? currentType,
           )
         : currentType;
@@ -1724,7 +1752,7 @@ export class TransactionsService {
         where: { id },
         data: {
           wallet_id: nextWalletId,
-          category_id: dto.category_id ?? undefined,
+          category_id: dto.category_id,
           amount: nextSignedAmount,
           currency: conversionSnapshot?.currency,
           converted_amount: conversionSnapshot?.converted_amount,

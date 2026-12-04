@@ -27,6 +27,7 @@ describe('UsersService', () => {
       deleteMany: jest.fn(),
       findFirst: jest.fn(),
       update: jest.fn(),
+      updateMany: jest.fn(),
     },
     wallets: {
       count: jest.fn(),
@@ -47,6 +48,7 @@ describe('UsersService', () => {
       return callback;
     });
     prisma.wallets.count.mockResolvedValue(0);
+    prisma.password_resets.updateMany.mockResolvedValue({ count: 1 });
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -141,8 +143,13 @@ describe('UsersService', () => {
       service.verifyResetOtp(activeUser.email, '111111'),
     ).rejects.toThrow('Mã xác nhận không hợp lệ hoặc đã hết hạn.');
 
-    expect(prisma.password_resets.update).toHaveBeenCalledWith({
-      where: { id: 20 },
+    expect(prisma.password_resets.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 20,
+        used_at: null,
+        expired_at: { gt: expect.any(Date) },
+        attempt_count: { lt: 5 },
+      },
       data: { attempt_count: { increment: 1 } },
     });
   });

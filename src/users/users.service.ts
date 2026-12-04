@@ -1176,21 +1176,26 @@ export class UsersService {
       !resetRequest?.expired_at || resetRequest.expired_at <= new Date();
     const hasTooManyAttempts =
       Number(resetRequest?.attempt_count ?? 0) >= RESET_OTP_MAX_ATTEMPTS;
-    const isMatch =
-      resetRequest?.token && !isExpired && !hasTooManyAttempts
-        ? await bcrypt.compare(otp, resetRequest.token)
-        : false;
-
-    if (!resetRequest?.email || isExpired || hasTooManyAttempts || !isMatch) {
-      if (resetRequest?.id && !isExpired && !hasTooManyAttempts) {
-        await this.prisma.password_resets.update({
-          where: { id: resetRequest.id },
-          data: { attempt_count: { increment: 1 } },
-        });
-      }
-
+    if (!resetRequest?.email || isExpired || hasTooManyAttempts) {
       throw new BadRequestException(genericError);
     }
+
+    // Reserve a guess before the expensive comparison, under one DB condition.
+    const claimed = await this.prisma.password_resets.updateMany({
+      where: {
+        id: resetRequest.id,
+        used_at: null,
+        expired_at: { gt: new Date() },
+        attempt_count: { lt: RESET_OTP_MAX_ATTEMPTS },
+      },
+      data: { attempt_count: { increment: 1 } },
+    });
+    if (
+      claimed.count !== 1 ||
+      !resetRequest.token ||
+      !(await bcrypt.compare(otp, resetRequest.token))
+    )
+      throw new BadRequestException(genericError);
 
     const resetSecret = randomBytes(32).toString('base64url');
     const resetTokenHash = await bcrypt.hash(resetSecret, 10);
