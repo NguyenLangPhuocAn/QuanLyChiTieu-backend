@@ -240,6 +240,7 @@ describe('UsersService', () => {
       ...activeUser,
       password: await bcrypt.hash(password, 4),
       is_active: false,
+      deactivation_reason: 'SELF',
       deleted_at: new Date('2026-05-01T00:00:00.000Z'),
     };
     prisma.users.findUnique.mockResolvedValueOnce(deletedUser);
@@ -247,6 +248,7 @@ describe('UsersService', () => {
       ...deletedUser,
       is_active: true,
       deleted_at: null,
+      deactivation_reason: null,
     });
 
     const result = await service.login(activeUser.email, password);
@@ -287,6 +289,7 @@ describe('UsersService', () => {
     prisma.users.findUnique.mockResolvedValueOnce({
       ...activeUser,
       is_active: false,
+      deactivation_reason: 'SELF',
     });
 
     await expect(

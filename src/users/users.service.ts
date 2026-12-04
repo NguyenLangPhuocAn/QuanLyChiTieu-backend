@@ -274,16 +274,23 @@ export class UsersService {
     return value === false || value === 0;
   }
 
-  private canSelfRestore(user?: { role?: string | null }) {
-    return user?.role !== 'ADMIN';
+  private canSelfRestore(user?: {
+    role?: string | null;
+    deactivation_reason?: string | null;
+  }) {
+    return user?.role !== 'ADMIN' && user?.deactivation_reason === 'SELF';
   }
 
   private async restoreAccount(userId: number) {
     await this.prisma.$executeRaw`
       UPDATE users
       SET is_active = 1,
-          deleted_at = NULL
+          deleted_at = NULL,
+          deactivation_reason = NULL
       WHERE id = ${userId}
+        AND is_active = 0
+        AND deactivation_reason = 'SELF'
+        AND COALESCE(role, 'BASIC') <> 'ADMIN'
     `;
 
     const user = await this.prisma.users.findUnique({
@@ -292,6 +299,12 @@ export class UsersService {
 
     if (!user) {
       throw new NotFoundException('Người dùng không tồn tại');
+    }
+
+    if (this.isInactiveStatus(user.is_active)) {
+      throw new UnauthorizedException(
+        'Tài khoản đã bị khóa, vui lòng liên hệ quản trị viên',
+      );
     }
 
     return user;
@@ -686,6 +699,14 @@ export class UsersService {
       );
     }
 
+    if (dto.is_active === false) {
+      dto.deactivation_reason = 'ADMIN';
+      dto.deleted_at = new Date();
+    } else if (dto.is_active === true) {
+      dto.deactivation_reason = null;
+      dto.deleted_at = null;
+    }
+
     const updatedUser = await this.prisma.users.update({
       where: { id },
       data: dto,
@@ -704,7 +725,7 @@ export class UsersService {
       },
     });
 
-    if (dto.password) {
+    if (dto.password || dto.is_active === false) {
       await this.revokeAllRefreshTokens(id);
     }
 
@@ -765,7 +786,8 @@ export class UsersService {
     await this.prisma.$executeRaw`
       UPDATE users
       SET is_active = 0,
-          deleted_at = NOW()
+          deleted_at = NOW(),
+          deactivation_reason = 'ADMIN'
       WHERE id = ${id}
     `;
     const deactivatedUser = await this.prisma.users.findUnique({
@@ -805,8 +827,10 @@ export class UsersService {
     await this.prisma.$executeRaw`
       UPDATE users
       SET is_active = 0,
-          deleted_at = NOW()
+          deleted_at = NOW(),
+          deactivation_reason = 'SELF'
       WHERE id = ${userId}
+        AND COALESCE(is_active, 1) = 1
     `;
     const deactivatedUser = await this.prisma.users.findUnique({
       where: { id: userId },
@@ -838,7 +862,9 @@ export class UsersService {
     }
 
     if (this.isInactiveStatus(user.is_active) && !this.canSelfRestore(user)) {
-      throw new UnauthorizedException('Tài khoản đã bị khóa');
+      throw new UnauthorizedException(
+        'Tài khoản đã bị khóa, vui lòng liên hệ quản trị viên',
+      );
     }
 
     const isMatch = await bcrypt.compare(password, user.password);
@@ -890,8 +916,10 @@ export class UsersService {
       );
     }
 
-    if (user.is_active === false) {
-      throw new UnauthorizedException('Tài khoản đã bị khóa');
+    if (this.isInactiveStatus(user.is_active)) {
+      throw new UnauthorizedException(
+        'Tài khoản đã bị khóa, vui lòng liên hệ quản trị viên',
+      );
     }
 
     if (user.role !== 'ADMIN') {
@@ -938,7 +966,9 @@ export class UsersService {
     });
 
     if (this.isInactiveStatus(user?.is_active) && !this.canSelfRestore(user)) {
-      throw new UnauthorizedException('Tài khoản đã bị khóa');
+      throw new UnauthorizedException(
+        'Tài khoản đã bị khóa, vui lòng liên hệ quản trị viên',
+      );
     }
 
     if (!user) {
