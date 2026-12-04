@@ -1048,4 +1048,59 @@ describe('TransactionsService', () => {
       }),
     );
   });
+  it.each([
+    ['31/02/2026', 'INVALID'],
+    ['31/04/2026', 'INVALID'],
+    ['29/02/2025', 'INVALID'],
+    ['29/02/2024', 'READY'],
+    ['31/02/2026 08:30', 'INVALID'],
+    ['2026-02-31', 'INVALID'],
+    ['2025-02-29T08:00:00Z', 'INVALID'],
+    ['2024-02-29', 'READY'],
+  ])('R2-12 validates Excel date %s as %s', async (date, status) => {
+    const prisma = createPrismaMock();
+    prisma.wallets.findMany.mockResolvedValue([
+      { id: 2, name: 'Tiền mặt', currency: 'VND' },
+    ]);
+    prisma.categories.findMany.mockResolvedValue([
+      { id: 3, name: 'Ăn uống', type: 'EXPENSE' },
+    ]);
+    prisma.transactions.findMany.mockResolvedValue([]);
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('Giao dịch');
+    sheet.addRow([
+      'Ngày',
+      'Loại',
+      'Ví',
+      'Danh mục',
+      'Số tiền gốc',
+      'Tiền tệ gốc',
+      'Ghi chú',
+      'Nhóm giao dịch',
+      'Mã ví',
+      'Mã danh mục',
+    ]);
+    sheet.addRow([
+      date,
+      'Chi',
+      'Tiền mặt',
+      'Ăn uống',
+      12000,
+      'VND',
+      'Bánh bao nóng',
+      'Thu/chi thông thường',
+      2,
+      3,
+    ]);
+    const service = new TransactionsService(
+      prisma as unknown as PrismaService,
+      {} as CurrencyService,
+      {} as NotificationsService,
+    );
+    const result = await service.previewExcel(
+      7,
+      Buffer.from(await workbook.xlsx.writeBuffer()),
+    );
+    expect(result.rows?.[0]?.status).toBe(status);
+  });
 });

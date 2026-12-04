@@ -22,7 +22,7 @@ export class UpdateTransactionDto {
 
   @IsOptional()
   @IsInt()
-  category_id?: number;
+  category_id?: number | null;
 
   @IsOptional()
   @Matches(/^\d+(\.\d{1,2})?$/, {

@@ -154,7 +154,7 @@ describe('VnpayService', () => {
     const updateCall = capturedOrderUpdate as
       | { where: unknown; data: { status?: string } }
       | undefined;
-    expect(updateCall?.where).toEqual({ id: 8, status: { not: 'PAID' } });
+    expect(updateCall?.where).toEqual({ id: 8, status: 'PENDING' });
     expect(updateCall?.data.status).toBe('PAID');
     expect(tx.users.updateMany).toHaveBeenCalledWith({
       where: { id: 7, role: 'BASIC' },
@@ -235,5 +235,111 @@ describe('VnpayService', () => {
       RspCode: '02',
       Message: 'Order already confirmed',
     });
+  });
+  const signedResult = (success: boolean) => {
+    const params: Record<string, string> = {
+      vnp_TmnCode: 'TESTCODE',
+      vnp_TxnRef: 'PREM_ORDER',
+      vnp_Amount: '4900000',
+      vnp_ResponseCode: success ? '00' : '24',
+      vnp_TransactionStatus: success ? '00' : '02',
+    };
+    return { ...params, vnp_SecureHash: sign(params, 'sandbox-secret') };
+  };
+  const callbackFixture = (status = 'PENDING') => {
+    let state = {
+      id: 8,
+      user_id: 7,
+      order_code: 'PREM_ORDER',
+      amount: new Prisma.Decimal(49000),
+      status,
+    };
+    type Write = {
+      where: { status?: string | { not: string } };
+      data: { status: string };
+    };
+    const update = jest.fn(({ data }: Write) =>
+      Promise.resolve((state = { ...state, ...data })),
+    );
+    const updateMany = jest.fn(({ where, data }: Write) => {
+      const matches =
+        typeof where.status === 'string'
+          ? state.status === where.status
+          : state.status !== where.status?.not;
+      if (matches) state = { ...state, ...data };
+      return Promise.resolve({ count: matches ? 1 : 0 });
+    });
+    const orders = {
+      findUnique: jest.fn(() => Promise.resolve({ ...state })),
+      update,
+      updateMany,
+    };
+    const upgrade = jest.fn().mockResolvedValue({ count: 1 });
+    const tx = {
+      payment_orders: orders,
+      users: { updateMany: upgrade },
+      admin_logs: { create: jest.fn() },
+    };
+    const db = {
+      payment_orders: orders,
+      $transaction: (work: (client: typeof tx) => unknown) => work(tx),
+    };
+    return {
+      service: new VnpayService(db as unknown as PrismaService),
+      orders,
+      upgrade,
+      get: () => state,
+    };
+  };
+  it.each(['FAILED', 'CANCELLED', 'EXPIRED'])(
+    'R2-06 does not transition terminal %s to PAID',
+    async (status) => {
+      const f = callbackFixture(status);
+      const result = await f.service.processResponse(signedResult(true));
+      expect(f.get().status).toBe(status);
+      expect(result.status).toBe(status);
+      expect(result.success).toBe(false);
+      expect(f.upgrade).not.toHaveBeenCalled();
+    },
+  );
+  it('R2-06 a failure read before success cannot overwrite PAID after success commits', async () => {
+    const f = callbackFixture();
+    let release!: () => void, ready!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve)),
+      started = new Promise<void>((resolve) => (ready = resolve));
+    f.orders.findUnique.mockImplementationOnce(async () => {
+      const stale = { ...f.get() };
+      ready();
+      await gate;
+      return stale;
+    });
+    const failed = f.service.processResponse(signedResult(false));
+    await started;
+    await f.service.processResponse(signedResult(true));
+    expect(f.get().status).toBe('PAID');
+    release();
+    const late = await failed;
+    expect(f.get().status).toBe('PAID');
+    expect(late.status).toBe('PAID');
+    expect(late.alreadyConfirmed).toBe(true);
+  });
+  it('R2-06 a stale expiration read cannot overwrite PAID', async () => {
+    const f = callbackFixture();
+    const expired = new Date(Date.now() - 1000);
+    const findFirst = jest
+      .fn()
+      .mockImplementationOnce(() => {
+        const old = { ...f.get(), expires_at: expired };
+        void f.orders.update({ where: {}, data: { status: 'PAID' } });
+        return Promise.resolve(old);
+      })
+      .mockImplementation(() =>
+        Promise.resolve({ ...f.get(), expires_at: expired }),
+      );
+    Object.assign(f.service, {
+      prisma: { payment_orders: { ...f.orders, findFirst } },
+    });
+    expect((await f.service.findOne(7, 'PREM_ORDER')).status).toBe('PAID');
+    expect(f.get().status).toBe('PAID');
   });
 });

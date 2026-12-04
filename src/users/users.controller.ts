@@ -17,6 +17,10 @@
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { UsersService } from './users.service';
+import {
+  LoginRateLimitGuard,
+  ForgotPasswordRateLimitGuard,
+} from './auth-rate.guard';
 import { JwtGuard } from '../auth/jwt.guard';
 import { AdminGuard } from '../auth/admin.guard';
 import { CreateUserDto } from './dto/create-user.dto';
@@ -96,6 +100,7 @@ export class UsersController {
   }
 
   @Post('login')
+  @UseGuards(LoginRateLimitGuard)
   login(@Body() dto: LoginDto) {
     return this.usersService.login(dto.email, dto.password);
   }
@@ -106,6 +111,7 @@ export class UsersController {
   }
 
   @Post('forgot-password')
+  @UseGuards(ForgotPasswordRateLimitGuard)
   forgotPassword(@Body() dto: ForgotPasswordDto) {
     return this.usersService.forgotPassword(dto.email);
   }

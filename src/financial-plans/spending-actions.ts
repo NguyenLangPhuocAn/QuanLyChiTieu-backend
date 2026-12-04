@@ -1,5 +1,5 @@
 export type CategorySpending = {
-  category_id: number;
+  category_id: number | null;
   category: string;
   amount: number;
 };
