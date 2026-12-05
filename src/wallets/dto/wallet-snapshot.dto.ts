@@ -1,7 +1,7 @@
 import { Type } from 'class-transformer';
 import {
-  IsDefined,
   IsIn,
+  IsOptional,
   IsString,
   Matches,
   MaxLength,
@@ -26,8 +26,8 @@ export class WalletSnapshotDto {
 }
 
 export class DeleteWalletDto {
-  @IsDefined()
+  @IsOptional()
   @ValidateNested()
   @Type(() => WalletSnapshotDto)
-  offline_expected!: WalletSnapshotDto;
+  offline_expected?: WalletSnapshotDto;
 }
