@@ -141,6 +141,21 @@ const parseExcelDate = (value: ExcelJS.CellValue): Date | null => {
   return Number.isNaN(date.getTime()) ? null : date;
 };
 
+// Hàm tạo giao dịch chỉ nhận ngày lịch YYYY-MM-DD. Ô ngày do ứng dụng xuất ra
+// (hoặc nhập dạng ISO) là mốc 00:00 UTC nên lấy ngày theo UTC; ngày gõ tay
+// dd/mm/yyyy được đọc theo giờ máy nên lấy ngày theo giờ máy.
+export const toCalendarDay = (date: Date): string => {
+  const utcMidnight =
+    date.getUTCHours() === 0 &&
+    date.getUTCMinutes() === 0 &&
+    date.getUTCSeconds() === 0 &&
+    date.getUTCMilliseconds() === 0;
+  const year = utcMidnight ? date.getUTCFullYear() : date.getFullYear();
+  const month = (utcMidnight ? date.getUTCMonth() : date.getMonth()) + 1;
+  const day = utcMidnight ? date.getUTCDate() : date.getDate();
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+};
+
 const parseExcelNumber = (value: ExcelJS.CellValue): number | null => {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   const normalized = excelValueText(value)
@@ -1433,7 +1448,7 @@ export class TransactionsService {
           type,
           amount: Math.abs(amount).toFixed(2),
           note: note || undefined,
-          transaction_date: date.toISOString(),
+          transaction_date: toCalendarDay(date),
           tags,
           receipt_items: receiptItemsByTransaction.get(oldTransactionId) ?? [],
           client_request_id: `excel_${fileHash.slice(0, 40)}_${rowNumber}`,
