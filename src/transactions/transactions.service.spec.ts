@@ -4,7 +4,7 @@ import { createHash } from 'crypto';
 import { CurrencyService } from '../currency/currency.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { TransactionsService } from './transactions.service';
+import { TransactionsService, toCalendarDay } from './transactions.service';
 import { TransactionType } from './dto/create-transaction.dto';
 import ExcelJS from 'exceljs';
 
@@ -132,6 +132,7 @@ describe('TransactionsService', () => {
         note: 'Grab đi làm',
         tags: ['grab'],
         receipt_items: [{ name: 'Chuyến đi', amount: 125000 }],
+        transaction_date: '2026-10-01',
       }),
     );
 
@@ -1102,5 +1103,24 @@ describe('TransactionsService', () => {
       Buffer.from(await workbook.xlsx.writeBuffer()),
     );
     expect(result.rows?.[0]?.status).toBe(status);
+  });
+
+  describe('toCalendarDay (BUG0712-02)', () => {
+    it('giữ ngày lịch của mốc 00:00 UTC như ô ngày do ứng dụng xuất ra', () => {
+      expect(toCalendarDay(new Date('2026-12-10T00:00:00.000Z'))).toBe(
+        '2026-12-10',
+      );
+    });
+
+    it('lấy ngày theo giờ máy cho ngày gõ tay dd/mm/yyyy', () => {
+      expect(toCalendarDay(new Date(2026, 11, 10))).toBe('2026-12-10');
+      expect(toCalendarDay(new Date(2026, 0, 5, 8, 30))).toBe('2026-01-05');
+    });
+
+    it('trả về đúng dạng YYYY-MM-DD mà hàm tạo giao dịch chấp nhận', () => {
+      expect(toCalendarDay(new Date('2026-10-01T08:00:00.000Z'))).toMatch(
+        /^\d{4}-\d{2}-\d{2}$/,
+      );
+    });
   });
 });
